@@ -2,6 +2,7 @@ from pathlib import WindowsPath
 
 from sqlalchemy.orm import Session
 
+from constant import SRC_DIR
 from cutter import VideoCutter
 from db_model import CutFilm, DatabaseContextManager, VideoFile
 
@@ -21,11 +22,11 @@ def prepare_database(
         if from_scratch:
             VideoFile.clean(session)
             CutFilm.clean(session)
-            sync_file_to_db(VideoCutter.src_dir, session)
+            sync_file_to_db(SRC_DIR, session)
         else:
             videos = VideoFile.get_all(session)
             sync_file_to_db(
-                VideoCutter.src_dir,
+                SRC_DIR,
                 session,
                 existed_files=[WindowsPath(v.file_path) for v in videos]
             )
@@ -51,11 +52,11 @@ def sync_file_to_db(
     tags = tags or []
     existed_files = existed_files or []
 
-    if src_dir.name != VideoCutter.src_dir.name:
+    if src_dir.name != SRC_DIR.name:
         tags.append(src_dir.name)
 
     for file_or_dir in src_dir.iterdir():
-        if file_or_dir.is_file() and file_or_dir not in existed_files:
+        if file_or_dir.is_file() and file_or_dir.suffix.lower() == '.mp4' and file_or_dir not in existed_files:
             VideoFile.add(
                 session,
                 filename=file_or_dir.name,

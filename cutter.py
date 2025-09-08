@@ -3,20 +3,15 @@ import shutil
 import subprocess
 from datetime import *
 
-from sqlalchemy.orm import Session
-
-from constant import BASE_DIR
+from constant import CUT_DIR, SRC_DIR
 
 
 # Preparing video fragments
 
 
 class VideoCutter:
-    src_dir = (BASE_DIR / 'src_dir').resolve().absolute()
-    cut_dir = (BASE_DIR / 'cut_dir').resolve().absolute()
-
     def __init__(self):
-        for srv_dir in (self.src_dir, self.cut_dir):
+        for srv_dir in (SRC_DIR, CUT_DIR):
             if not srv_dir.exists():
                 srv_dir.mkdir()
 
@@ -41,13 +36,13 @@ class VideoCutter:
         for handle_file_name, start_time, end_time in (
                 ('GX011771.MP4', '00:00:00', '00:00:12'),
         ):
-            handle_file = self.src_dir / handle_file_name
+            handle_file = SRC_DIR / handle_file_name
             if not handle_file.exists():
-                handle_file = self.src_dir / replacers(handle_file.name)
+                handle_file = SRC_DIR / replacers(handle_file.name)
             elif '(' in handle_file.name:
                 new_name = replacers(handle_file.name)
-                shutil.move(str(handle_file), self.src_dir / new_name)
-                handle_file = self.src_dir / new_name
+                shutil.move(str(handle_file), SRC_DIR / new_name)
+                handle_file = SRC_DIR / new_name
 
             start_ts = self.parse_video_time(start_time)
             if start_ts > border:
@@ -57,7 +52,7 @@ class VideoCutter:
 
             start_time = self.format_video_time(start_ts)
             end_time = self.format_video_time(self.parse_video_time(end_time) + timedelta(seconds=5))
-            copy_file = self.cut_dir / replacers(
+            copy_file = CUT_DIR / replacers(
                 f'{handle_file.parent.name}_{handle_file.stem}_{start_time}_{end_time}.mp4')
             cmd = (f'ffmpeg -i "{handle_file}" '
                    f'-ss {start_time} '

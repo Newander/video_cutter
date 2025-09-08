@@ -3,8 +3,12 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path, WindowsPath
 from tkinter import BOTH, Button, END, Frame, LEFT, Listbox, messagebox, RIGHT, Scrollbar, SINGLE, Text, Tk, Toplevel, Y
 
+from sqlalchemy import update
+
+from constant import NOTE_DIR
 from db_funcs import prepare_database
 from db_model import DatabaseContextManager, VideoFile
 from tkinter_utils import setup_tk_env_windows
@@ -19,6 +23,12 @@ def open_windows_player_and_wait(video_path: str) -> None:
     subprocess.run(["cmd", "/c", "start", "/wait", "", video_path], check=False)
 
 
+
+def count_files(directory: Path, file_beginning: str) -> int:
+    result = len(list(directory.glob(f"{file_beginning}*")))
+    return result
+
+
 class OverlayNotesApp:
     """
     Окно заметок поверх всех окон.
@@ -27,9 +37,11 @@ class OverlayNotesApp:
     - Автоматически закрывается, когда проигрыватель завершается.
     """
 
-    def __init__(self, video_path: str, start_time: float):
+    def __init__(self, db_context: DatabaseContextManager, video_path: Path, start_time: float):
+        self.db_context = db_context
         self.video_path = video_path
         self.start_time = start_time
+        self.is_start = True
 
         self.root = Tk()
         self.root.title("Заметки по ролику")
@@ -54,8 +66,11 @@ class OverlayNotesApp:
         btn_save_close = Button(btn_frame, text="Сохранить и закрыть", command=self.save_and_close)
         btn_save_close.pack(side=LEFT, padx=4, pady=4)
 
-        self.text.insert(END,
-                         "Пишите цифры/заметки здесь.\nНажмите «Вставить метку времени» для подстановки прошедшего времени (с).\n")
+        self.text.insert(
+            END,
+            "Пишите цифры/заметки здесь.\n"
+            "Нажмите «Вставить метку времени» для подстановки прошедшего времени (с).\n"
+        )
 
         self.root.protocol("WM_DELETE_WINDOW", self.save_and_close)
 
@@ -64,15 +79,27 @@ class OverlayNotesApp:
 
     def insert_timestamp(self):
         elapsed = time.time() - self.start_time
-        self.text.insert(END, f"[{elapsed:0.2f}s] ")
+        self.text.insert(
+            END,
+            f"{'start' if self.is_start else 'end'}={elapsed:0.2f}{' ' if self.is_start else '\n'}"
+        )
+        self.is_start = not self.is_start
 
     def save_and_close(self):
+        count_file = count_files(NOTE_DIR, self.video_path.name)
+        out_path = NOTE_DIR / f"{self.video_path.name}_{count_file+1}.notes.txt"
         try:
-            base, _ = os.path.splitext(self.video_path)
-            out_path = base + ".notes.txt"
             content = self.text.get("1.0", END).rstrip()
             with open(out_path, "w", encoding="utf-8") as f:
                 f.write(content + "\n")
+
+            with self.db_context as session:
+                session.execute(
+                    update(VideoFile)
+                    .values(is_processed=True)
+                    .where(VideoFile.file_path == str(self.video_path))
+                )
+
             messagebox.showinfo("Сохранено", f"Заметки сохранены: {out_path}")
         except Exception as e:
             messagebox.showerror("Ошибка сохранения", str(e))
@@ -95,9 +122,8 @@ class Window:
         self.win.title("Выберите видео из списка")
         self.win.geometry("640x320")
         self.win.grab_set()
-        self.win.lift()               # поднять поверх
+        self.win.lift()  # поднять поверх
         self.win.focus_force()
-
 
         self.frame = Frame(self.win)
         self.frame.pack(fill=BOTH, expand=True, padx=8, pady=8)
@@ -162,12 +188,13 @@ def main():
     # Жёстко заданные варианты — замените под себя
     with db_context as session:
         videos = VideoFile.get_all(session)
-        options = [v.file_path for v in videos]
+        options = [v.file_path for v in videos if not v.is_processed]
 
+    video_path = ''
     try:
         window_instance = Window(chooser_root, options)
-        chooser_root.update()     # дать шанс окну отрисоваться
-        chooser_root.withdraw()   # скрываем root после создания диалога
+        chooser_root.update()  # дать шанс окну отрисоваться
+        chooser_root.withdraw()  # скрываем root после создания диалога
         video_path = window_instance.finish()
     finally:
         try:
@@ -180,7 +207,7 @@ def main():
 
     start_time = time.time()
 
-    app = OverlayNotesApp(video_path, start_time=start_time)
+    app = OverlayNotesApp(db_context, WindowsPath(video_path), start_time=start_time)
 
     # Запускаем проигрыватель в отдельном потоке, чтобы GUI не зависал
     def player_thread():

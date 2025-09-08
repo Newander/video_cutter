@@ -9,4 +9,4 @@ logging.basicConfig(
 )
 
 if __name__ == '__main__':
-    prepare_database(from_scratch=True)
+    prepare_database(from_scratch=True, no_print=False)
