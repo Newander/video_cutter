@@ -1,0 +1,5 @@
+video.db
+cut_dir/
+src_dir/
+.venv/
+.idea/
