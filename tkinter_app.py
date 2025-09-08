@@ -1,3 +1,4 @@
+import datetime
 import os
 import subprocess
 import sys
@@ -5,8 +6,6 @@ import threading
 import time
 from pathlib import Path, WindowsPath
 from tkinter import BOTH, Button, END, Frame, LEFT, Listbox, messagebox, RIGHT, Scrollbar, SINGLE, Text, Tk, Toplevel, Y
-
-from sqlalchemy import update
 
 from constant import NOTE_DIR
 from db_funcs import prepare_database
@@ -21,7 +20,6 @@ def open_windows_player_and_wait(video_path: str) -> None:
     """
     # Пустая строка после /wait — это заголовок окна команды start
     subprocess.run(["cmd", "/c", "start", "/wait", "", video_path], check=False)
-
 
 
 def count_files(directory: Path, file_beginning: str) -> int:
@@ -78,33 +76,35 @@ class OverlayNotesApp:
         self.root.bind("<Control-t>", lambda e: self.insert_timestamp())
 
     def insert_timestamp(self):
-        elapsed = time.time() - self.start_time
+        elapsed = (
+                datetime.datetime.min + datetime.timedelta(seconds=time.time() - self.start_time)
+        ).time()
+
         self.text.insert(
             END,
-            f"{'start' if self.is_start else 'end'}={elapsed:0.2f}{' ' if self.is_start else '\n'}"
+            f"{'start' if self.is_start else 'end'}={elapsed:%H:%M:%S}{' ' if self.is_start else '\n'}"
         )
         self.is_start = not self.is_start
 
     def save_and_close(self):
         count_file = count_files(NOTE_DIR, self.video_path.name)
-        out_path = NOTE_DIR / f"{self.video_path.name}_{count_file+1}.notes.txt"
-        try:
-            content = self.text.get("1.0", END).rstrip()
-            with open(out_path, "w", encoding="utf-8") as f:
-                f.write(content + "\n")
 
-            with self.db_context as session:
-                session.execute(
-                    update(VideoFile)
-                    .values(is_processed=True)
-                    .where(VideoFile.file_path == str(self.video_path))
-                )
+        with self.db_context as session:
+            video = session.query(VideoFile).where(VideoFile.file_path == str(self.video_path)).first()
 
-            messagebox.showinfo("Сохранено", f"Заметки сохранены: {out_path}")
-        except Exception as e:
-            messagebox.showerror("Ошибка сохранения", str(e))
-        finally:
-            self.root.destroy()
+            out_path = NOTE_DIR / f"{video.id}_{self.video_path.stem}_{count_file + 1}.notes.txt"
+            try:
+                content = self.text.get("1.0", END).rstrip()
+                with open(out_path, "w", encoding="utf-8") as f:
+                    f.write(content + "\n")
+
+                video.is_noted = True
+
+                messagebox.showinfo("Сохранено", f"Заметки сохранены: {out_path}")
+            except Exception as e:
+                messagebox.showerror("Ошибка сохранения", str(e))
+            finally:
+                self.root.destroy()
 
     def auto_close(self):
         self.root.after(0, self.save_and_close)
@@ -188,7 +188,7 @@ def main():
     # Жёстко заданные варианты — замените под себя
     with db_context as session:
         videos = VideoFile.get_all(session)
-        options = [v.file_path for v in videos if not v.is_processed]
+        options = [v.file_path for v in videos if not v.is_noted]
 
     video_path = ''
     try:

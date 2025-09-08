@@ -39,6 +39,7 @@ class VideoFile(BaseAbstract):
 
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+    is_noted = Column(Boolean, default=False)
     is_processed = Column(Boolean, default=False)
 
     cut_films = relationship(
@@ -83,6 +84,9 @@ class CutFilm(BaseAbstract):
 
     start_time = Column(Time, nullable=False)  # "HH:MM:SS[.ffffff]"
     end_time = Column(Time, nullable=False)
+    file_path = Column(String, nullable=False)
+    file_name = Column(String, nullable=False)
+    file_size = Column(Integer, nullable=False)
 
     def __repr__(self):
         return f"<CutFilm(id={self.id}, source='{self.video_file}')>"
