@@ -73,8 +73,9 @@ class VideoCutter:
                 end_time = str(handled_time.get('end', start_ts + timedelta(seconds=30)))
                 end_ts = self.parse_video_time(end_time)
                 end_time = self.format_video_time(end_ts + timedelta(seconds=5))
+                tags = video.tags
                 copy_file = CUT_DIR / '_'.join(video.tags) / replacers(
-                    f'{prepared_file.parent.name}_{prepared_file.stem}_{start_time}_{end_time}.mp4'
+                    f'{tags[0]}_{tags[1]}_{prepared_file.stem}_{start_time}_{end_time}.mp4'
                 )
                 if not copy_file.parent.exists():
                     copy_file.parent.mkdir(parents=True)
