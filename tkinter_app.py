@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 from pathlib import Path, WindowsPath
-from tkinter import BOTH, Button, END, Frame, LEFT, Listbox, messagebox, RIGHT, Scrollbar, SINGLE, Text, Tk, Toplevel, Y
+from tkinter import BOTH, Button, END, Frame, LEFT, Listbox, messagebox, RIGHT, Scrollbar, SINGLE, Text, Tk, Toplevel, Y, ttk
 
 from constant import NOTE_DIR
 from db_funcs import prepare_database
@@ -115,6 +115,64 @@ class OverlayNotesApp:
         self.root.mainloop()
 
 
+class MainMenu:
+    """Главное меню приложения с тремя опциями"""
+    
+    def __init__(self):
+        self.root = Tk()
+        self.root.title("Видео Менеджер")
+        self.root.geometry("400x300")
+        self.root.resizable(False, False)
+        
+        # Центрируем окно
+        self.root.update_idletasks()
+        x = (self.root.winfo_screenwidth() // 2) - (400 // 2)
+        y = (self.root.winfo_screenheight() // 2) - (300 // 2)
+        self.root.geometry(f"400x300+{x}+{y}")
+        
+        self.selected_option = None
+        self.setup_ui()
+    
+    def setup_ui(self):
+        # Заголовок
+        title_label = ttk.Label(self.root, text="Выберите действие", 
+                               font=("Arial", 16, "bold"))
+        title_label.pack(pady=20)
+        
+        # Кнопки меню
+        btn_frame = Frame(self.root)
+        btn_frame.pack(expand=True)
+        
+        btn1 = ttk.Button(btn_frame, text="Список готовых для обзора видео",
+                         command=lambda: self.select_option("ready_videos"),
+                         width=35)
+        btn1.pack(pady=10)
+        
+        btn2 = ttk.Button(btn_frame, text="Список отсмотренных видео",
+                         command=lambda: self.select_option("watched_videos"),
+                         width=35)
+        btn2.pack(pady=10)
+        
+        btn3 = ttk.Button(btn_frame, text="Таблица с отнотированными фильмами",
+                         command=lambda: self.select_option("notes_table"),
+                         width=35)
+        btn3.pack(pady=10)
+        
+        # Кнопка выхода
+        btn_exit = ttk.Button(btn_frame, text="Выход",
+                             command=self.root.quit,
+                             width=15)
+        btn_exit.pack(pady=20)
+    
+    def select_option(self, option):
+        self.selected_option = option
+        self.root.quit()
+    
+    def show(self):
+        self.root.mainloop()
+        return self.selected_option
+
+
 class Window:
     def __init__(self, parent: Tk, options: list[str]):
         self.parent = parent
@@ -167,16 +225,101 @@ class Window:
         return self.selected[0] or ""
 
 
-def main():
-    # Init database
-    db_context = DatabaseContextManager()
-    prepare_database(db_context, from_scratch=False, no_print=True)
-    # Отдельный скрытый корень для диалога выбора файла
+def show_watched_videos(db_context: DatabaseContextManager):
+    """Показывает список отсмотренных (отнотированных) видео"""
     setup_tk_env_windows()
     try:
         chooser_root = Tk()
     except Exception as e:
-        # Развёрнутая диагностика для проблем с Tcl/Tk
+        print("Не удалось инициализировать Tkinter.", file=sys.stderr)
+        print(f"Ошибка: {e}", file=sys.stderr)
+        return
+
+    with db_context as session:
+        videos = VideoFile.get_all(session)
+        watched_options = [f"{v.filename} (Отмечено: {v.updated_at.strftime('%Y-%m-%d %H:%M')})" 
+                          for v in videos if v.is_noted]
+
+    if not watched_options:
+        messagebox.showinfo("Информация", "Нет отсмотренных видео")
+        chooser_root.destroy()
+        return
+
+    try:
+        window_instance = Window(chooser_root, watched_options)
+        window_instance.win.title("Отсмотренные видео")
+        chooser_root.update()
+        chooser_root.withdraw()
+        selected = window_instance.finish()
+        messagebox.showinfo("Выбрано", f"Выбрано: {selected}" if selected else "Ничего не выбрано")
+    finally:
+        try:
+            chooser_root.destroy()
+        except Exception:
+            pass
+
+
+def show_notes_table(db_context: DatabaseContextManager):
+    """Показывает таблицу с отнотированными фильмами из папки notes"""
+    if not NOTE_DIR.exists():
+        messagebox.showerror("Ошибка", f"Папка с заметками не найдена: {NOTE_DIR}")
+        return
+    
+    notes_files = list(NOTE_DIR.glob("*.notes.txt"))
+    if not notes_files:
+        messagebox.showinfo("Информация", "Нет файлов с заметками")
+        return
+
+    # Создаем окно для отображения таблицы
+    root = Tk()
+    root.title("Таблица отнотированных фильмов")
+    root.geometry("800x600")
+    
+    # Создаем Treeview для таблицы
+    frame = Frame(root)
+    frame.pack(fill=BOTH, expand=True, padx=10, pady=10)
+    
+    columns = ("ID", "Название", "Файл заметок", "Размер", "Дата создания")
+    tree = ttk.Treeview(frame, columns=columns, show="headings")
+    
+    for col in columns:
+        tree.heading(col, text=col)
+        tree.column(col, width=150)
+    
+    scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+    tree.configure(yscrollcommand=scrollbar.set)
+    
+    tree.pack(side=LEFT, fill=BOTH, expand=True)
+    scrollbar.pack(side=RIGHT, fill=Y)
+    
+    # Заполняем таблицу данными
+    for note_file in notes_files:
+        try:
+            # Парсим имя файла: {video_id}_{video_name}_{count}.notes.txt
+            parts = note_file.stem.split('_')
+            if len(parts) >= 3 and parts[0].isdigit():
+                video_id = parts[0]
+                video_name = '_'.join(parts[1:-1])  # все части между ID и счетчиком
+                file_size = f"{note_file.stat().st_size} байт"
+                creation_date = datetime.datetime.fromtimestamp(note_file.stat().st_ctime).strftime('%Y-%m-%d %H:%M')
+                
+                tree.insert("", "end", values=(video_id, video_name, note_file.name, file_size, creation_date))
+        except Exception as e:
+            print(f"Ошибка обработки файла {note_file}: {e}")
+    
+    # Кнопка закрытия
+    btn_close = ttk.Button(root, text="Закрыть", command=root.destroy)
+    btn_close.pack(pady=10)
+    
+    root.mainloop()
+
+
+def show_ready_videos_and_play(db_context: DatabaseContextManager):
+    """Показывает готовые для обзора видео и запускает выбранное (оригинальная функциональность)"""
+    setup_tk_env_windows()
+    try:
+        chooser_root = Tk()
+    except Exception as e:
         print("Не удалось инициализировать Tkinter.", file=sys.stderr)
         print(f"Ошибка: {e}", file=sys.stderr)
         print("Проверьте, что Tcl/Tk установлен и доступны файлы init.tcl/tk.tcl.", file=sys.stderr)
@@ -186,17 +329,20 @@ def main():
         print("Также можно явно проставить переменные окружения TCL_LIBRARY и TK_LIBRARY.", file=sys.stderr)
         sys.exit(1)
 
-    # Вместо filedialog.askopenfilename — окно выбора из списка
-    # Жёстко заданные варианты — замените под себя
     with db_context as session:
         videos = VideoFile.get_all(session)
         options = [v.file_path for v in videos if not v.is_noted]
 
+    if not options:
+        messagebox.showinfo("Информация", "Нет готовых для обзора видео")
+        chooser_root.destroy()
+        return
+
     video_path = ''
     try:
         window_instance = Window(chooser_root, options)
-        chooser_root.update()  # дать шанс окну отрисоваться
-        chooser_root.withdraw()  # скрываем root после создания диалога
+        chooser_root.update()
+        chooser_root.withdraw()
         video_path = window_instance.finish()
     finally:
         try:
@@ -208,19 +354,53 @@ def main():
         return
 
     start_time = time.time()
-
     app = OverlayNotesApp(db_context, WindowsPath(video_path), start_time=start_time)
 
-    # Запускаем проигрыватель в отдельном потоке, чтобы GUI не зависал
     def player_thread():
         open_windows_player_and_wait(video_path)
-        # По завершении проигрывателя закрываем окно с автосохранением
         app.auto_close()
 
     t = threading.Thread(target=player_thread, daemon=True)
     t.start()
-
     app.run()
+
+
+def main():
+    # Init database
+    db_context = DatabaseContextManager()
+    prepare_database(db_context, from_scratch=False, no_print=True)
+    
+    # Настройка Tkinter для Windows
+    setup_tk_env_windows()
+    
+    while True:
+        # Показываем главное меню
+        try:
+            menu = MainMenu()
+            selected_option = menu.show()
+            menu.root.destroy()
+        except Exception as e:
+            print("Не удалось инициализировать главное меню.", file=sys.stderr)
+            print(f"Ошибка: {e}", file=sys.stderr)
+            print("Проверьте, что Tcl/Tk установлен и доступны файлы init.tcl/tk.tcl.", file=sys.stderr)
+            print("Подсказка: должны существовать каталоги, похожие на:", file=sys.stderr)
+            print(f"  {os.path.join(sys.base_prefix, 'tcl', 'tcl8.6')}", file=sys.stderr)
+            print(f"  {os.path.join(sys.base_prefix, 'tcl', 'tk8.6')}", file=sys.stderr)
+            print("Также можно явно проставить переменные окружения TCL_LIBRARY и TK_LIBRARY.", file=sys.stderr)
+            sys.exit(1)
+        
+        # Обрабатываем выбор пользователя
+        if not selected_option:
+            break  # Пользователь закрыл окно или выбрал "Выход"
+        
+        if selected_option == "ready_videos":
+            show_ready_videos_and_play(db_context)
+        elif selected_option == "watched_videos":
+            show_watched_videos(db_context)
+        elif selected_option == "notes_table":
+            show_notes_table(db_context)
+        
+        # После выполнения действия возвращаемся в главное меню
 
 
 if __name__ == "__main__":
