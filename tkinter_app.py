@@ -89,7 +89,7 @@ class OverlayNotesApp:
     def save_and_close(self):
         count_file = count_files(NOTE_DIR, self.video_path.name)
 
-        with self.db_context as session:
+        with (self.db_context as session):
             video = session.query(VideoFile).where(VideoFile.file_path == str(self.video_path)).first()
 
             out_path = NOTE_DIR / f"{video.id}_{self.video_path.stem}_{count_file + 1}.notes.txt"
@@ -100,7 +100,9 @@ class OverlayNotesApp:
 
                 video.is_noted = True
 
-                messagebox.showinfo("Сохранено", f"Заметки сохранены: {out_path}")
+                message = f"Заметки сохранены: {out_path}"
+                messagebox.showinfo("Сохранено", message)
+                print(message)
             except Exception as e:
                 messagebox.showerror("Ошибка сохранения", str(e))
             finally:

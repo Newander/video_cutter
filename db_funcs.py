@@ -49,7 +49,7 @@ def sync_file_to_db(
 ) -> None:
     """ Adding all files to database from the given directory """
     dirs_to_iter = []
-    tags = tags or []
+    tags = (tags or []).copy()
     existed_files = existed_files or []
 
     if src_dir.name != SRC_DIR.name:
