@@ -9,7 +9,7 @@ from tkinter import BOTH, Button, END, Frame, LEFT, Listbox, messagebox, RIGHT, 
 
 from constant import NOTE_DIR
 from db_funcs import prepare_database
-from db_model import DatabaseContextManager, VideoFile
+from db_model import CutFilm, DatabaseContextManager, VideoFile
 from tkinter_utils import setup_tk_env_windows
 
 
@@ -148,7 +148,7 @@ class MainApplication:
 
     def create_frames(self):
         """Создает все фреймы приложения"""
-        for frame_class in (MainMenuFrame, ReadyVideosFrame, WatchedVideosFrame, NotesTableFrame):
+        for frame_class in (MainMenuFrame, ReadyVideosFrame, WatchedVideosFrame, NotesTableFrame, CutFilmsFrame):
             frame = frame_class(parent=self.container, controller=self)
             self.frames[frame_class.__name__] = frame
             frame.grid(row=0, column=0, sticky="nsew")
@@ -203,6 +203,11 @@ class MainMenuFrame(Frame):
                           command=lambda: self.controller.show_frame("NotesTableFrame"),
                           width=35)
         btn3.pack(pady=10)
+
+        btn4 = ttk.Button(btn_frame, text="Нарезанные видео",
+                          command=lambda: self.controller.show_frame("CutFilmsFrame"),
+                          width=35)
+        btn4.pack(pady=10)
 
         # Кнопка выхода
         btn_exit = ttk.Button(btn_frame, text="Выход",
@@ -371,6 +376,161 @@ class WatchedVideosFrame(Frame):
                         video.file_path,
                     )
                 )
+
+
+class CutFilmsFrame(Frame):
+    """Фрейм для нарезанных видео"""
+
+    def __init__(self, parent, controller):
+        super().__init__(parent)
+        self.controller = controller
+        self.setup_ui()
+
+    def setup_ui(self):
+        # Заголовок
+        title_label = ttk.Label(self, text="Нарезанные видео",
+                                font=("Arial", 14, "bold"))
+        title_label.pack(pady=10)
+
+        # Фрейм для таблицы
+        table_frame = Frame(self)
+        table_frame.pack(fill=BOTH, expand=True, padx=20, pady=10)
+
+        columns = ("ID", "Исходное видео", "Имя файла", "Время начала", "Время конца", "Размер", "Путь к файлу")
+        self.tree = ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="extended")
+
+        for col in columns:
+            self.tree.heading(col, text=col)
+            if col == "Путь к файлу":
+                self.tree.column(col, width=250)
+            elif col == "Исходное видео":
+                self.tree.column(col, width=200)
+            elif col == "Имя файла":
+                self.tree.column(col, width=180)
+            elif col in ("Время начала", "Время конца"):
+                self.tree.column(col, width=100)
+            elif col == "Размер":
+                self.tree.column(col, width=80)
+            else:
+                self.tree.column(col, width=50)
+
+        # Добавляем возможность выделения для воспроизведения
+        self.tree.bind("<Double-Button-1>", self.play_selected_cut_film)
+
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+
+        self.tree.pack(side=LEFT, fill=BOTH, expand=True)
+        scrollbar.pack(side=RIGHT, fill=Y)
+
+        # Фрейм для кнопок
+        btn_frame = Frame(self)
+        btn_frame.pack(pady=10)
+
+        btn_play = ttk.Button(btn_frame, text="Воспроизвести выбранное",
+                              command=self.play_selected_cut_film)
+        btn_play.pack(side=LEFT, padx=5)
+
+        btn_open_folder = ttk.Button(btn_frame, text="Открыть папку с файлом",
+                                     command=self.open_file_folder)
+        btn_open_folder.pack(side=LEFT, padx=5)
+
+        btn_back = ttk.Button(btn_frame, text="Назад",
+                              command=lambda: self.controller.show_frame("MainMenuFrame"))
+        btn_back.pack(side=LEFT, padx=5)
+
+    def refresh_data(self):
+        """Обновляет таблицу нарезанных видео"""
+        # Очищаем таблицу
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+
+        with self.controller.db_context as session:
+            cut_films = session.query(CutFilm).join(VideoFile).all()
+
+            if not cut_films:
+                # Добавляем информационную строку
+                self.tree.insert("", "end", values=("", "Нет нарезанных видео", "", "", "", "", ""))
+                return
+
+            # Заполняем таблицу данными
+            for cut_film in cut_films:
+                # Форматируем размер файла
+                file_size_mb = cut_film.file_size / (1024 * 1024)
+                size_str = f"{file_size_mb:.1f} MB"
+
+                self.tree.insert(
+                    "",
+                    "end",
+                    values=(
+                        cut_film.id,
+                        cut_film.video_file.filename,
+                        cut_film.file_name,
+                        cut_film.start_time.strftime('%H:%M:%S'),
+                        cut_film.end_time.strftime('%H:%M:%S'),
+                        size_str,
+                        cut_film.file_path,
+                    )
+                )
+
+    def play_selected_cut_film(self, event=None):
+        """Воспроизводит выбранный нарезанный фильм"""
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showwarning("Предупреждение", "Выберите видео для воспроизведения")
+            return
+
+        # Получаем данные выбранного элемента
+        item = self.tree.item(selection[0])
+        values = item['values']
+
+        if len(values) < 7 or not values[0]:  # Проверяем, что это не информационная строка
+            messagebox.showwarning("Предупреждение", "Выберите корректное видео для воспроизведения")
+            return
+
+        file_path = values[6]  # Путь к файлу находится в 7-й колонке (индекс 6)
+
+        # Проверяем, существует ли файл
+        if not Path(file_path).exists():
+            messagebox.showerror("Ошибка", f"Файл не найден: {file_path}")
+            return
+
+        # Запускаем видео
+        try:
+            threading.Thread(
+                target=lambda: open_windows_player_and_wait(file_path),
+                daemon=True
+            ).start()
+        except Exception as e:
+            messagebox.showerror("Ошибка воспроизведения", f"Не удалось запустить видео: {str(e)}")
+
+    def open_file_folder(self):
+        """Открывает папку с выбранным файлом"""
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showwarning("Предупреждение", "Выберите видео")
+            return
+
+        # Получаем данные выбранного элемента
+        item = self.tree.item(selection[0])
+        values = item['values']
+
+        if len(values) < 7 or not values[0]:  # Проверяем, что это не информационная строка
+            messagebox.showwarning("Предупреждение", "Выберите корректное видео")
+            return
+
+        file_path = Path(values[6]).parent  # Путь к файлу находится в 7-й колонке (индекс 6)
+
+        # Проверяем, существует ли файл
+        if not file_path.exists():
+            messagebox.showerror("Ошибка", f"Файл не найден: {file_path}")
+            return
+
+        # Открываем папку с файлом в проводнике Windows
+        try:
+            subprocess.run(["explorer", "/select,", str(file_path)], check=False)
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось открыть папку: {str(e)}")
 
 
 class NotesTableFrame(Frame):
