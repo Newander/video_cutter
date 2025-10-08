@@ -311,15 +311,17 @@ class WatchedVideosFrame(Frame):
         table_frame = Frame(self)
         table_frame.pack(fill=BOTH, expand=True, padx=20, pady=10)
 
-        columns = ("Название", "Путь к файлу", "Дата отметки")
+        columns = ("Название", "Отметки", "Дата получения", "Дата обработки", "Путь к файлу")
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="none")
 
         for col in columns:
             self.tree.heading(col, text=col)
-            if col == "Путь к файлу":
-                self.tree.column(col, width=300)
-            else:
+            if col in ("Путь к файлу",):
                 self.tree.column(col, width=200)
+            elif col in ("Дата получения", "Дата обработки"):
+                self.tree.column(col, width=100)
+            else:
+                self.tree.column(col, width=150)
 
         # Отключаем возможность выделения и взаимодействия
         self.tree.configure(selectmode="none")
@@ -349,8 +351,7 @@ class WatchedVideosFrame(Frame):
             self.tree.delete(item)
 
         with self.controller.db_context as session:
-            videos = VideoFile.get_all(session)
-            watched_videos = [v for v in videos if v.is_noted]
+            watched_videos = [v for v in VideoFile.get_all(session) if v.is_noted]
 
             if not watched_videos:
                 # Добавляем информационную строку
@@ -359,11 +360,17 @@ class WatchedVideosFrame(Frame):
 
             # Заполняем таблицу данными
             for video in watched_videos:
-                self.tree.insert("", "end", values=(
-                    video.filename,
-                    video.file_path,
-                    video.updated_at.strftime('%Y-%m-%d %H:%M')
-                ))
+                self.tree.insert(
+                    "",
+                    "end",
+                    values=(
+                        video.filename,
+                        '/'.join(video.tags),
+                        video.created_at.strftime('%Y-%m-%d %H:%M'),
+                        video.updated_at.strftime('%Y-%m-%d %H:%M'),
+                        video.file_path,
+                    )
+                )
 
 
 class NotesTableFrame(Frame):
