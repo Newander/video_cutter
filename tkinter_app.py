@@ -22,6 +22,16 @@ def open_windows_player_and_wait(video_path: str) -> None:
     subprocess.run(["cmd", "/c", "start", "/wait", "", video_path], check=False)
 
 
+def open_windows_player_and_wait_with_process(video_path: str):
+    """
+    Открывает видео в ассоциированном приложении Windows и возвращает процесс.
+    Использует: cmd /c start "" "<file>"
+    """
+    # Запускаем без /wait, чтобы получить контроль над процессом
+    process = subprocess.Popen(["cmd", "/c", "start", "", video_path], shell=False)
+    return process
+
+
 def count_files(directory: Path, file_beginning: str) -> int:
     result = len(list(directory.glob(f"{file_beginning}*")))
     return result
@@ -35,11 +45,13 @@ class OverlayNotesApp:
     - Автоматически закрывается, когда проигрыватель завершается.
     """
 
-    def __init__(self, db_context: DatabaseContextManager, video_path: Path, start_time: float):
+    def __init__(self, db_context: DatabaseContextManager, video_path: Path, start_time: float, on_close_callback=None):
         self.db_context = db_context
         self.video_path = video_path
         self.start_time = start_time
         self.is_start = True
+        self.on_close_callback = on_close_callback  # Callback для обновления родительского окна
+        self.player_process = None  # Для отслеживания процесса видеоплеера
 
         self.root = Tk()
         self.root.title("Заметки по ролику")
@@ -75,6 +87,30 @@ class OverlayNotesApp:
         # Горячая клавиша: Ctrl+T — вставить метку
         self.root.bind("<Control-t>", lambda e: self.insert_timestamp())
 
+    def set_player_process(self, process):
+        """Устанавливает процесс видеоплеера для возможности его закрытия"""
+        self.player_process = process
+
+    def close_video_player(self):
+        """Закрывает видеоплеер если он запущен"""
+        try:
+            if self.player_process is not None:
+                self.player_process.kill()
+                self.player_process = None
+
+            # Пытаемся закрыть все процессы видеоплееров Windows
+            subprocess.run(["taskkill", "/f", "/im", "wmplayer.exe"],
+                           capture_output=True, check=False)
+            subprocess.run(["taskkill", "/f", "/im", "mpc-hc.exe"],
+                           capture_output=True, check=False)
+            subprocess.run(["taskkill", "/f", "/im", "mpc-hc64.exe"],
+                           capture_output=True, check=False)
+            subprocess.run(["taskkill", "/f", "/im", "vlc.exe"],
+                           capture_output=True, check=False)
+            # Добавляем другие популярные видеоплееры при необходимости
+        except Exception as e:
+            print(f"Ошибка при закрытии видеоплеера: {e}")
+
     def insert_timestamp(self):
         elapsed = (
                 datetime.datetime.min + datetime.timedelta(seconds=time.time() - self.start_time)
@@ -100,9 +136,17 @@ class OverlayNotesApp:
 
                 video.is_noted = True
 
+                # Закрываем видеоплеер
+                self.close_video_player()
+
                 message = f"Заметки сохранены: {out_path}"
                 messagebox.showinfo("Сохранено", message)
                 print(message)
+
+                # Вызываем callback для обновления родительского окна
+                if self.on_close_callback:
+                    self.on_close_callback()
+
             except Exception as e:
                 messagebox.showerror("Ошибка сохранения", str(e))
             finally:
@@ -278,15 +322,16 @@ class ReadyVideosFrame(Frame):
             self.tree.delete(item)
 
         with self.controller.db_context as session:
-            ready_videos = [v for v in VideoFile.get_all(session) if not v.is_noted]
+            videos = VideoFile.get_all(session)
+            self.ready_videos = [v for v in videos if not v.is_noted]
 
-            if not ready_videos:
+            if not self.ready_videos:
                 # Добавляем информационную строку
                 self.tree.insert("", "end", values=("Нет готовых для обзора видео", "", "", "", ""))
                 return
 
             # Заполняем таблицу данными
-            for video in ready_videos:
+            for video in self.ready_videos:
                 # Форматируем размер файла
                 if video.file_size:
                     file_size_mb = video.file_size / (1024 * 1024)
@@ -343,18 +388,32 @@ class ReadyVideosFrame(Frame):
             return
 
         start_time = time.time()
-        app = OverlayNotesApp(self.controller.db_context, WindowsPath(file_path), start_time=start_time)
+
+        # Создаем callback для обновления данных
+        def on_notes_close():
+            # Используем after для выполнения в основном потоке GUI
+            self.controller.root.after(100, self.refresh_data)
+
+        app = OverlayNotesApp(
+            self.controller.db_context,
+            WindowsPath(file_path),
+            start_time=start_time,
+            on_close_callback=on_notes_close
+        )
 
         def player_thread():
-            open_windows_player_and_wait(file_path)
+            process = open_windows_player_and_wait_with_process(file_path)
+            app.set_player_process(process)
+            # Ждем завершения процесса
+            try:
+                process.wait()
+            except:
+                pass
             app.auto_close()
 
         t = threading.Thread(target=player_thread, daemon=True)
         t.start()
         app.run()
-
-        # Обновляем данные после просмотра
-        self.refresh_data()
 
 
 class WatchedVideosFrame(Frame):
@@ -557,7 +616,7 @@ class CutFilmsFrame(Frame):
         # Запускаем видео
         try:
             threading.Thread(
-                target=lambda: open_windows_player_and_wait(file_path),
+                target=lambda: open_windows_player_and_wait_with_process(file_path),
                 daemon=True
             ).start()
         except Exception as e:
