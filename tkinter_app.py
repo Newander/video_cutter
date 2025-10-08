@@ -394,26 +394,29 @@ class ReadyVideosFrame(Frame):
             # Используем after для выполнения в основном потоке GUI
             self.controller.root.after(100, self.refresh_data)
 
-        app = OverlayNotesApp(
-            self.controller.db_context,
-            WindowsPath(file_path),
-            start_time=start_time,
-            on_close_callback=on_notes_close
-        )
-
         def player_thread():
+            # Сначала открываем видео и ждем его завершения
             process = open_windows_player_and_wait_with_process(file_path)
-            app.set_player_process(process)
-            # Ждем завершения процесса
             try:
-                process.wait()
+                process.wait()  # Ждем пока пользователь не закроет видео
             except:
                 pass
-            app.auto_close()
+            
+            # После закрытия видео открываем окно заметок
+            def show_notes_app():
+                app = OverlayNotesApp(
+                    self.controller.db_context,
+                    WindowsPath(file_path),
+                    start_time=start_time,
+                    on_close_callback=on_notes_close
+                )
+                app.run()
+            
+            # Запускаем окно заметок в основном потоке
+            self.controller.root.after(0, show_notes_app)
 
         t = threading.Thread(target=player_thread, daemon=True)
         t.start()
-        app.run()
 
 
 class WatchedVideosFrame(Frame):
