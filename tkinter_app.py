@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 from pathlib import Path, WindowsPath
-from tkinter import BOTH, Button, END, Frame, LEFT, Listbox, messagebox, RIGHT, Scrollbar, SINGLE, Text, Tk, ttk, Y
+from tkinter import BOTH, Button, END, Frame, LEFT, messagebox, RIGHT, Scrollbar, Text, Tk, ttk, Y
 
 from constant import NOTE_DIR
 from db_funcs import prepare_database
@@ -230,19 +230,34 @@ class ReadyVideosFrame(Frame):
                                 font=("Arial", 14, "bold"))
         title_label.pack(pady=10)
 
-        # Фрейм для списка
-        list_frame = Frame(self)
-        list_frame.pack(fill=BOTH, expand=True, padx=20, pady=10)
+        # Фрейм для таблицы
+        table_frame = Frame(self)
+        table_frame.pack(fill=BOTH, expand=True, padx=20, pady=10)
 
-        self.listbox = Listbox(list_frame, selectmode=SINGLE)
-        self.listbox.pack(side=LEFT, fill=BOTH, expand=True)
+        columns = ("Название", "Отметки", "Размер", "Дата получения", "Путь к файлу")
+        self.tree = ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="extended")
 
-        scrollbar = Scrollbar(list_frame, command=self.listbox.yview)
-        self.listbox.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side=RIGHT, fill=Y)
+        for col in columns:
+            self.tree.heading(col, text=col)
+            if col == "Путь к файлу":
+                self.tree.column(col, width=250)
+            elif col == "Название":
+                self.tree.column(col, width=200)
+            elif col == "Отметки":
+                self.tree.column(col, width=150)
+            elif col == "Размер":
+                self.tree.column(col, width=100)
+            elif col == "Дата получения":
+                self.tree.column(col, width=120)
 
         # Двойной щелчок для запуска
-        self.listbox.bind("<Double-Button-1>", self.play_selected_video)
+        self.tree.bind("<Double-Button-1>", self.play_selected_video)
+
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+
+        self.tree.pack(side=LEFT, fill=BOTH, expand=True)
+        scrollbar.pack(side=RIGHT, fill=Y)
 
         # Фрейм для кнопок
         btn_frame = Frame(self)
@@ -257,37 +272,81 @@ class ReadyVideosFrame(Frame):
         btn_back.pack(side=LEFT, padx=5)
 
     def refresh_data(self):
-        """Обновляет список видео"""
-        self.listbox.delete(0, END)
+        """Обновляет таблицу готовых видео"""
+        # Очищаем таблицу
+        for item in self.tree.get_children():
+            self.tree.delete(item)
 
         with self.controller.db_context as session:
-            videos = VideoFile.get_all(session)
-            self.ready_videos = [v for v in videos if not v.is_noted]
+            ready_videos = [v for v in VideoFile.get_all(session) if not v.is_noted]
 
-            if not self.ready_videos:
-                self.listbox.insert(END, "Нет готовых для обзора видео")
+            if not ready_videos:
+                # Добавляем информационную строку
+                self.tree.insert("", "end", values=("Нет готовых для обзора видео", "", "", "", ""))
                 return
 
-            for video in self.ready_videos:
-                # Показываем только имя файла для удобства
-                display_name = Path(video.file_path).name
-                self.listbox.insert(END, display_name)
+            # Заполняем таблицу данными
+            for video in ready_videos:
+                # Форматируем размер файла
+                if video.file_size:
+                    file_size_mb = video.file_size / (1024 * 1024)
+                    size_str = f"{file_size_mb:.1f} MB"
+                else:
+                    size_str = "Неизвестно"
+
+                self.tree.insert(
+                    "",
+                    "end",
+                    values=(
+                        video.filename,
+                        '/'.join(video.tags) if video.tags else "Нет отметок",
+                        size_str,
+                        video.created_at.strftime('%Y-%m-%d %H:%M'),
+                        video.file_path,
+                    )
+                )
 
     def play_selected_video(self, event=None):
         """Запускает выбранное видео"""
-        selection = self.listbox.curselection()
-        if not selection or not hasattr(self, 'ready_videos') or not self.ready_videos:
-            messagebox.showwarning("Предупреждение", "Выберите видео для воспроизведения")
+        selection = self.tree.selection()
+
+        with self.controller.db_context as session:
+            ready_videos = [v for v in VideoFile.get_all(session) if not v.is_noted]
+            if not selection or not ready_videos:
+                messagebox.showwarning("Предупреждение", "Выберите видео для воспроизведения")
+                return
+
+            # Получаем данные выбранного элемента
+            item = self.tree.item(selection[0])
+            values = item['values']
+
+            if len(values) < 5 or values[0] == "Нет готовых для обзора видео":
+                messagebox.showwarning("Предупреждение", "Выберите корректное видео для воспроизведения")
+                return
+
+            # Находим соответствующее видео по пути к файлу
+            file_path = values[4]  # Путь к файлу находится в 5-й колонке (индекс 4)
+            selected_video = None
+
+            for video in ready_videos:
+                if video.file_path == file_path:
+                    selected_video = video
+                    break
+
+            if not selected_video:
+                messagebox.showerror("Ошибка", "Не удалось найти выбранное видео")
+                return
+
+        # Проверяем, существует ли файл
+        if not Path(file_path).exists():
+            messagebox.showerror("Ошибка", f"Файл не найден: {file_path}")
             return
 
-        selected_video = self.ready_videos[selection[0]]
-        video_path = selected_video.file_path
-
         start_time = time.time()
-        app = OverlayNotesApp(self.controller.db_context, WindowsPath(video_path), start_time=start_time)
+        app = OverlayNotesApp(self.controller.db_context, WindowsPath(file_path), start_time=start_time)
 
         def player_thread():
-            open_windows_player_and_wait(video_path)
+            open_windows_player_and_wait(file_path)
             app.auto_close()
 
         t = threading.Thread(target=player_thread, daemon=True)
