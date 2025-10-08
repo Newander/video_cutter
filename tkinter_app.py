@@ -5,7 +5,8 @@ import sys
 import threading
 import time
 from pathlib import Path, WindowsPath
-from tkinter import BOTH, Button, END, Frame, LEFT, Listbox, messagebox, RIGHT, Scrollbar, SINGLE, Text, Tk, Toplevel, Y, ttk
+from tkinter import BOTH, Button, END, Frame, LEFT, Listbox, messagebox, RIGHT, Scrollbar, SINGLE, Text, Tk, Toplevel, \
+    ttk, Y
 
 from constant import NOTE_DIR
 from db_funcs import prepare_database
@@ -117,57 +118,57 @@ class OverlayNotesApp:
 
 class MainMenu:
     """Главное меню приложения с тремя опциями"""
-    
+
     def __init__(self):
         self.root = Tk()
         self.root.title("Видео Менеджер")
         self.root.geometry("400x300")
         self.root.resizable(False, False)
-        
+
         # Центрируем окно
         self.root.update_idletasks()
         x = (self.root.winfo_screenwidth() // 2) - (400 // 2)
         y = (self.root.winfo_screenheight() // 2) - (300 // 2)
         self.root.geometry(f"400x300+{x}+{y}")
-        
+
         self.selected_option = None
         self.setup_ui()
-    
+
     def setup_ui(self):
         # Заголовок
-        title_label = ttk.Label(self.root, text="Выберите действие", 
-                               font=("Arial", 16, "bold"))
+        title_label = ttk.Label(self.root, text="Выберите действие",
+                                font=("Arial", 16, "bold"))
         title_label.pack(pady=20)
-        
+
         # Кнопки меню
         btn_frame = Frame(self.root)
         btn_frame.pack(expand=True)
-        
+
         btn1 = ttk.Button(btn_frame, text="Список готовых для обзора видео",
-                         command=lambda: self.select_option("ready_videos"),
-                         width=35)
+                          command=lambda: self.select_option("ready_videos"),
+                          width=35)
         btn1.pack(pady=10)
-        
+
         btn2 = ttk.Button(btn_frame, text="Список отсмотренных видео",
-                         command=lambda: self.select_option("watched_videos"),
-                         width=35)
+                          command=lambda: self.select_option("watched_videos"),
+                          width=35)
         btn2.pack(pady=10)
-        
+
         btn3 = ttk.Button(btn_frame, text="Таблица с отнотированными фильмами",
-                         command=lambda: self.select_option("notes_table"),
-                         width=35)
+                          command=lambda: self.select_option("notes_table"),
+                          width=35)
         btn3.pack(pady=10)
-        
+
         # Кнопка выхода
         btn_exit = ttk.Button(btn_frame, text="Выход",
-                             command=self.root.quit,
-                             width=15)
+                              command=self.root.quit,
+                              width=15)
         btn_exit.pack(pady=20)
-    
+
     def select_option(self, option):
         self.selected_option = option
         self.root.quit()
-    
+
     def show(self):
         self.root.mainloop()
         return self.selected_option
@@ -228,35 +229,68 @@ class Window:
 def show_watched_videos(db_context: DatabaseContextManager):
     """Показывает список отсмотренных (отнотированных) видео"""
     setup_tk_env_windows()
-    try:
-        chooser_root = Tk()
-    except Exception as e:
-        print("Не удалось инициализировать Tkinter.", file=sys.stderr)
-        print(f"Ошибка: {e}", file=sys.stderr)
-        return
 
     with db_context as session:
         videos = VideoFile.get_all(session)
-        watched_options = [f"{v.filename} (Отмечено: {v.updated_at.strftime('%Y-%m-%d %H:%M')})" 
-                          for v in videos if v.is_noted]
+        watched_videos = [v for v in videos if v.is_noted]
 
-    if not watched_options:
-        messagebox.showinfo("Информация", "Нет отсмотренных видео")
-        chooser_root.destroy()
-        return
+        if not watched_videos:
+            messagebox.showinfo("Информация", "Нет отсмотренных видео")
+            return
 
-    try:
-        window_instance = Window(chooser_root, watched_options)
-        window_instance.win.title("Отсмотренные видео")
-        chooser_root.update()
-        chooser_root.withdraw()
-        selected = window_instance.finish()
-        messagebox.showinfo("Выбрано", f"Выбрано: {selected}" if selected else "Ничего не выбрано")
-    finally:
-        try:
-            chooser_root.destroy()
-        except Exception:
-            pass
+        # Создаем окно для отображения списка
+        root = Tk()
+        root.title("Отсмотренные видео")
+        root.geometry("800x600")
+
+        # Создаем Treeview для таблицы
+        frame = Frame(root)
+        frame.pack(fill=BOTH, expand=True, padx=10, pady=10)
+
+        columns = ("Название", "Путь к файлу", "Дата отметки")
+        tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="none")
+
+        for col in columns:
+            tree.heading(col, text=col)
+            if col == "Путь к файлу":
+                tree.column(col, width=300)
+            else:
+                tree.column(col, width=200)
+
+        # Отключаем возможность выделения и взаимодействия
+        tree.configure(selectmode="none")
+        tree.bind("<Button-1>", lambda e: "break")
+        tree.bind("<Double-Button-1>", lambda e: "break")
+        tree.bind("<ButtonRelease-1>", lambda e: "break")
+        tree.bind("<Key>", lambda e: "break")
+
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+
+        tree.pack(side=LEFT, fill=BOTH, expand=True)
+        scrollbar.pack(side=RIGHT, fill=Y)
+
+        # Заполняем таблицу данными
+        for video in watched_videos:
+            tree.insert("", "end", values=(
+                video.filename,
+                video.file_path,
+                video.updated_at.strftime('%Y-%m-%d %H:%M')
+            ))
+
+        # Фрейм для кнопок
+        btn_frame = Frame(root)
+        btn_frame.pack(pady=10)
+
+        # Кнопка "Назад"
+        btn_back = ttk.Button(btn_frame, text="Назад", command=root.destroy)
+        btn_back.pack(side=LEFT, padx=5)
+
+        # Кнопка "Закрыть"
+        btn_close = ttk.Button(btn_frame, text="Закрыть", command=root.destroy)
+        btn_close.pack(side=LEFT, padx=5)
+
+        root.mainloop()
 
 
 def show_notes_table(db_context: DatabaseContextManager):
@@ -264,7 +298,7 @@ def show_notes_table(db_context: DatabaseContextManager):
     if not NOTE_DIR.exists():
         messagebox.showerror("Ошибка", f"Папка с заметками не найдена: {NOTE_DIR}")
         return
-    
+
     notes_files = list(NOTE_DIR.glob("*.notes.txt"))
     if not notes_files:
         messagebox.showinfo("Информация", "Нет файлов с заметками")
@@ -274,24 +308,31 @@ def show_notes_table(db_context: DatabaseContextManager):
     root = Tk()
     root.title("Таблица отнотированных фильмов")
     root.geometry("800x600")
-    
+
     # Создаем Treeview для таблицы
     frame = Frame(root)
     frame.pack(fill=BOTH, expand=True, padx=10, pady=10)
-    
+
     columns = ("ID", "Название", "Файл заметок", "Размер", "Дата создания")
-    tree = ttk.Treeview(frame, columns=columns, show="headings")
-    
+    tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="none")
+
     for col in columns:
         tree.heading(col, text=col)
         tree.column(col, width=150)
-    
+
+    # Отключаем возможность выделения и взаимодействия
+    tree.configure(selectmode="none")
+    tree.bind("<Button-1>", lambda e: "break")
+    tree.bind("<Double-Button-1>", lambda e: "break")
+    tree.bind("<ButtonRelease-1>", lambda e: "break")
+    tree.bind("<Key>", lambda e: "break")
+
     scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
     tree.configure(yscrollcommand=scrollbar.set)
-    
+
     tree.pack(side=LEFT, fill=BOTH, expand=True)
     scrollbar.pack(side=RIGHT, fill=Y)
-    
+
     # Заполняем таблицу данными
     for note_file in notes_files:
         try:
@@ -302,15 +343,23 @@ def show_notes_table(db_context: DatabaseContextManager):
                 video_name = '_'.join(parts[1:-1])  # все части между ID и счетчиком
                 file_size = f"{note_file.stat().st_size} байт"
                 creation_date = datetime.datetime.fromtimestamp(note_file.stat().st_ctime).strftime('%Y-%m-%d %H:%M')
-                
+
                 tree.insert("", "end", values=(video_id, video_name, note_file.name, file_size, creation_date))
         except Exception as e:
             print(f"Ошибка обработки файла {note_file}: {e}")
-    
-    # Кнопка закрытия
-    btn_close = ttk.Button(root, text="Закрыть", command=root.destroy)
-    btn_close.pack(pady=10)
-    
+
+    # Фрейм для кнопок
+    btn_frame = Frame(root)
+    btn_frame.pack(pady=10)
+
+    # Кнопка "Назад"
+    btn_back = ttk.Button(btn_frame, text="Назад", command=root.destroy)
+    btn_back.pack(side=LEFT, padx=5)
+
+    # Кнопка "Закрыть"
+    btn_close = ttk.Button(btn_frame, text="Закрыть", command=root.destroy)
+    btn_close.pack(side=LEFT, padx=5)
+
     root.mainloop()
 
 
@@ -369,10 +418,10 @@ def main():
     # Init database
     db_context = DatabaseContextManager()
     prepare_database(db_context, from_scratch=False, no_print=True)
-    
+
     # Настройка Tkinter для Windows
     setup_tk_env_windows()
-    
+
     while True:
         # Показываем главное меню
         try:
@@ -388,18 +437,18 @@ def main():
             print(f"  {os.path.join(sys.base_prefix, 'tcl', 'tk8.6')}", file=sys.stderr)
             print("Также можно явно проставить переменные окружения TCL_LIBRARY и TK_LIBRARY.", file=sys.stderr)
             sys.exit(1)
-        
+
         # Обрабатываем выбор пользователя
         if not selected_option:
             break  # Пользователь закрыл окно или выбрал "Выход"
-        
+
         if selected_option == "ready_videos":
             show_ready_videos_and_play(db_context)
         elif selected_option == "watched_videos":
             show_watched_videos(db_context)
         elif selected_option == "notes_table":
             show_notes_table(db_context)
-        
+
         # После выполнения действия возвращаемся в главное меню
 
 
